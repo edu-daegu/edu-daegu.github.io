@@ -1,6 +1,6 @@
 // 대구교습소연합회 앱 — 화면과 동작
 (function () {
-  const { C, esc, digits, fmtPhone, fmtDate, fmtDateTime, ago, won, today, tierName, badge, extOf, toast, ICON, exportExcel, exportWorkbook } = window.U;
+  const { C, esc, digits, fmtPhone, fmtDate, fmtDateTime, ago, won, today, tierName, badge, extOf, toast, ICON, exportExcel, exportWorkbook, saveBlob, compressImage } = window.U;
   const ADMIN = C.ADMIN_LEVEL, EXEC = C.EXEC_LEVEL;
   const SERVER = !!(C.SUPABASE_URL && C.SUPABASE_ANON_KEY);
   const api = SERVER ? window.ServerAPI : window.DemoAPI;
@@ -104,6 +104,31 @@
   };
 
   // ---------- 회원가입 ----------
+  // ---------- 교습소 설립·운영 신고증명서 사진 ----------
+  const certPicker = () => `
+    <div class="field cert-field">교습소 설립·운영 신고증명서
+      <label class="cert-drop" id="cert-drop">
+        <input type="file" id="cert-file" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px">
+        <img id="cert-prev" alt="올린 신고증명서 미리보기" hidden>
+        <span id="cert-msg">${ICON.camera || ''} 사진 찍기 또는 앨범에서 고르기</span>
+      </label>
+      <span class="small muted">글자가 잘 보이게 찍어 주세요. 사진은 자동으로 작게 줄여 올리고, 운영진이 확인한 뒤 서버에서 지웁니다.</span>
+    </div>`;
+  function bindCertPicker(onReady) {
+    const inp = document.getElementById('cert-file'), prev = document.getElementById('cert-prev'), msg = document.getElementById('cert-msg');
+    inp.onchange = async () => {
+      const file = inp.files[0]; if (!file) return;
+      msg.textContent = '사진을 줄이는 중…';
+      try {
+        const blob = await compressImage(file);
+        prev.src = URL.createObjectURL(blob); prev.hidden = false;
+        msg.textContent = `사진 준비됨 (${Math.max(1, Math.round(blob.size / 1024))}KB) · 바꾸려면 다시 누르세요`;
+        onReady(blob);
+      } catch (e) { msg.textContent = '사진 찍기 또는 앨범에서 고르기'; errMsg(e); onReady(null); }
+    };
+  }
+  const certName = (m) => `${String(m.academy || '교습소').replace(/[\\/:*?"<>|]/g, '').trim()}(${String(m.name || '').replace(/[\\/:*?"<>|]/g, '').trim()}).jpg`;
+
   VIEWS.signup = async () => {
     root.innerHTML = page(`
       ${topbar('회원가입 신청', 'login')}
@@ -115,6 +140,7 @@
         <label class="field">교습소명<input class="input" name="academy" required maxlength="50"></label>
         <label class="field">교습소 주소<input class="input" name="address" required maxlength="100" placeholder="예) 대구 수성구 범어로 00, 2층" autocomplete="street-address"></label>
         <label class="field">소재지<select class="input" name="district" required><option value="">구·군 선택</option>${C.DISTRICTS.map((d) => `<option>${esc(d)}</option>`).join('')}</select></label>
+        ${certPicker()}
         <fieldset style="border:0;padding:0;margin:0" class="stack"><legend class="small" style="font-weight:600;margin-bottom:8px">신청 회원 구분</legend>
           <div class="chips">${C.SIGNUP_TIERS.map((t, i) => `<label class="radio-card" style="flex:1;min-height:48px"><input type="radio" name="tier" value="${t}" ${i === C.SIGNUP_TIERS.length - 1 ? 'checked' : ''}>${esc(tierName(t))}</label>`).join('')}</div>
           <span class="small muted">그 밖의 등급은 승인 후 운영진이 지정합니다.</span></fieldset>
@@ -132,13 +158,15 @@
     const all = document.getElementById('agree-all'), boxes = [...f.querySelectorAll('.agree')];
     all.onchange = () => boxes.forEach((b) => { b.checked = all.checked; });
     boxes.forEach((b) => b.onchange = () => { all.checked = boxes.every((x) => x.checked); });
+    let cert = null; bindCertPicker((b) => { cert = b; });
     f.onsubmit = async (e) => {
       e.preventDefault();
       if (digits(f.phone.value).length < 10) return toast('휴대폰 번호를 확인해 주세요.');
+      if (!cert) { document.getElementById('cert-drop').scrollIntoView({ block: 'center' }); return toast('교습소 설립·운영 신고증명서 사진을 올려 주세요.'); }
       if (HANGUL.test(f.pw.value)) return toast('비밀번호에 한글이 들어갔습니다. 한/영 키를 눌러 영문으로 바꾼 뒤 다시 입력해 주세요.');
       const b = f.querySelector('button[type=submit]'); b.disabled = true;
       try {
-        setMe(await api.signUp({ name: f.name.value.trim(), phone: f.phone.value, password: f.pw.value, academy: f.academy.value.trim(), address: f.address.value.trim(), terms_version: C.TERMS_VERSION, district: f.district.value, requested_tier: Number(f.tier.value) }));
+        setMe(await api.signUp({ name: f.name.value.trim(), phone: f.phone.value, password: f.pw.value, academy: f.academy.value.trim(), address: f.address.value.trim(), terms_version: C.TERMS_VERSION, district: f.district.value, requested_tier: Number(f.tier.value), cert }));
         go('pending');
       } catch (err) { errMsg(err); b.disabled = false; }
     };
@@ -163,12 +191,18 @@
         ${S.me.status === 'left' ? '' : `<div><dt>신청 구분</dt><dd>${badge(S.me.requested_tier)}</dd></div>`}
         <div><dt>상태</dt><dd style="color:var(--accent)">${S.me.status === 'left' ? '탈퇴 처리됨' : rejected ? '가입 거절' : '운영진 확인 중'}</dd></div>
       </dl></div>
+      ${S.me.status === 'pending' && !S.me.cert_path ? `<section class="card stack"><b>신고증명서 사진이 아직 없습니다</b>${certPicker()}<button class="btn btn-primary btn-sm" id="cert-send" disabled>증명서 올리기</button></section>` : S.me.status === 'pending' ? '<p class="small muted" style="text-align:center;margin:0">신고증명서 사진이 접수되었습니다.</p>' : ''}
       <div class="stack" style="margin-top:auto">
         <button class="btn btn-dark" id="re">승인 여부 다시 확인</button>
         <button class="btn btn-ghost" id="out">로그아웃</button>
         <p class="small muted" style="text-align:center;margin:0">문의: ${esc(C.CONTACT)}</p>
       </div>`);
     document.getElementById('re').onclick = () => render();
+    const send = document.getElementById('cert-send');
+    if (send) {
+      let cert = null; bindCertPicker((b) => { cert = b; send.disabled = !b; });
+      send.onclick = async () => { send.disabled = true; try { await api.uploadCert(cert); toast('증명서를 올렸습니다.'); render(); } catch (e) { errMsg(e); send.disabled = false; } };
+    }
     document.getElementById('out').onclick = async () => { await api.signOut(); setMe(null); go('login'); };
   };
 
@@ -433,7 +467,7 @@
         { name: '회원', title: `회원 명부 (${d.members.length}명 · ${stamp} 기준)`, rows: d.members.map((m) => ({
           '이름': m.name, '휴대폰': fmtPhone(m.phone), '교습소': m.academy, '주소': m.address || '', '소재지': m.district || '',
           '등급': tierName(m.tier), '직함': m.title || '', '상태': stat[m.status] || m.status, '가입일': dt(m.created_at), '승인일': dt(m.approved_at),
-          '약관 동의일': dt(m.agreed_at), '약관 버전': m.terms_version || '', '탈퇴일': dt(m.left_at), '탈퇴 사유': m.leave_reason || '', '탈퇴 메모': m.leave_memo || '', '회원ID': m.id })) },
+          '신고증명서': m.cert_path ? '서버 보관 중' : m.cert_removed_at ? `백업 저장소 보관 (${fmtDate(m.cert_removed_at)})` : '없음', '약관 동의일': dt(m.agreed_at), '약관 버전': m.terms_version || '', '탈퇴일': dt(m.left_at), '탈퇴 사유': m.leave_reason || '', '탈퇴 메모': m.leave_memo || '', '회원ID': m.id })) },
         { name: '회비', title: `회비 납부 기록 (${d.payments.length}건)`, rows: d.payments.map((p) => ({
           '연도': p.year, '이름': who(p.member_id), '교습소': (mName.get(p.member_id) || {}).academy || '', '금액(원)': Number(p.amount) || 0,
           '입금일': p.paid_on, '방법': p.method || '', '메모': p.memo || '', '등록일': dt(p.created_at), '회원ID': p.member_id })) },
@@ -612,6 +646,7 @@
     const card = (m) => m.status === 'pending' ? `
       <article class="card stack" style="gap:10px">
         <div class="row between"><div><b>${esc(m.name)}</b><div class="small muted">${esc(m.academy)} · ${esc(m.district || '')} · ${esc(fmtPhone(m.phone))}</div></div><span class="small muted">${esc(ago(m.created_at))}</span></div>
+        <div class="row small">${m.cert_path ? `<a class="btn btn-soft btn-sm" href="#admin/member/${m.id}">신고증명서 보기</a>` : '<span class="badge l3">신고증명서 없음</span>'}</div>
         <div class="row small">신청: ${badge(m.requested_tier)} <span class="muted" style="margin-left:auto">승인 등급</span> <select class="input" id="t-${m.id}" style="min-height:40px;width:auto">${C.TIERS.map((t, i) => `<option value="${i}" ${Number(m.requested_tier) === i ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
         <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><button class="btn btn-ghost btn-sm" data-reject="${m.id}">거절</button><button class="btn btn-primary btn-sm" data-approve="${m.id}">승인</button></div>
       </article>` : `
@@ -658,6 +693,12 @@
       </form>
       <section class="card stack" style="gap:6px"><b>가입 동의 기록</b>
         <span class="small ${m.agreed_at ? '' : 'muted'}">${m.agreed_at ? `개인정보 수집·이용, 회원 자격 및 탈퇴 규정, 회비 규정(당해년도 회비 반환 불가), 앱 알림 수신에 동의 · ${esc(fmtDate(m.agreed_at))} (약관 ${esc(m.terms_version || '')})` : '동의 기록 없음 (약관 도입 전 가입)'}</span></section>
+      <section class="card stack" style="gap:10px"><b>교습소 설립·운영 신고증명서</b>
+        ${m.cert_path ? `<img id="cert-img" alt="${esc(m.academy)} 신고증명서" style="width:100%;border-radius:10px;border:1px solid var(--line);background:var(--soft);min-height:120px">
+        <span class="small muted">올린 날 ${esc(m.cert_uploaded_at ? fmtDate(m.cert_uploaded_at) : '-')} · 승인하거나 거절하면 다음 주간 백업(일요일 새벽) 때 백업 저장소의 '증명서' 폴더에 '${esc(certName(m))}'로 보관되고 서버에서 지워집니다.</span>
+        <button class="btn btn-ghost btn-sm" id="cert-dl">이 기기에 내려받기</button>`
+        : `<span class="small muted">${m.cert_removed_at ? `백업 저장소 '증명서' 폴더에 보관 · 서버에서 지움 (${esc(fmtDate(m.cert_removed_at))})` : '올린 증명서가 없습니다.'}</span>`}
+      </section>
       <form id="phone" class="card stack">
         <b>휴대폰 번호(로그인 아이디) 변경</b>
         <label class="field"><span class="small muted">현재 ${esc(fmtPhone(m.phone))}</span><input class="input" name="phone" type="tel" inputmode="numeric" placeholder="새 휴대폰 번호" required></label>
@@ -723,6 +764,10 @@
       if (!confirm(`${m.name} 원장님을 다시 승인할까요? 등급은 위에 저장된 등급으로 복귀합니다.`)) return;
       try { await api.updateMember(m.id, { status: 'approved' }); toast('승인했습니다.'); render(); } catch (err) { errMsg(err); }
     };
+    const ci = document.getElementById('cert-img');
+    if (ci) api.certUrl(m).then((u) => { ci.src = u; }).catch(() => { ci.alt = '증명서를 불러오지 못했습니다'; });
+    const cdl = document.getElementById('cert-dl');
+    if (cdl) cdl.onclick = async () => { try { saveBlob(await api.fetchCert(m), certName(m)); } catch (e) { errMsg(e); } };
   };
 
   // ---------- 회원 본인: 정보 수정·비밀번호 변경 ----------

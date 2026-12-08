@@ -63,7 +63,7 @@
   const me = () => db.members.find((x) => x.id === sid()) || null;
   const level = () => { const m = me(); return m && m.status === 'approved' ? m.tier : -1; };
   const isAdmin = () => level() >= ADMIN;
-  const pub = (m) => { if (!m) return null; const { password, ...rest } = m; return { ...rest }; };
+  const pub = (m) => { if (!m) return null; const { password, cert_data, ...rest } = m; return { ...rest }; };
 
   // 권한 규칙 (서버의 schema.sql 과 같은 내용)
   const canSeePost = (p) => {
@@ -96,7 +96,9 @@
       const phone = digits(d.phone);
       if (db.members.some((x) => x.phone === phone)) fail('이미 가입된 휴대폰 번호입니다.');
       const m = { id: uid(), name: d.name, phone, academy: d.academy, address: d.address, terms_version: d.terms_version, agreed_at: d.terms_version ? new Date().toISOString() : null, district: d.district, requested_tier: d.requested_tier, tier: 0, status: 'pending', password: d.password, created_at: new Date().toISOString() };
-      db.members.push(m); save(); setSid(m.id); return wait(pub(m));
+      db.members.push(m); save(); setSid(m.id);
+      if (d.cert) await api.uploadCert(d.cert);
+      return wait(pub(m));
     },
     async signOut() { setSid(null); },
 
@@ -202,9 +204,17 @@
     // 회비
     async myPayments() { return wait(db.payments.filter((p) => p.member_id === sid()).sort((a, b) => b.paid_on.localeCompare(a.paid_on))); },
     async listPaymentsByYear(year) { if (!isAdmin()) fail('권한이 없습니다.'); return wait(db.payments.filter((p) => p.year === Number(year))); },
+    async uploadCert(blob) {
+      const m = me(); if (!m) fail('로그인이 필요합니다.');
+      const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(blob); });
+      Object.assign(m, { cert_path: 'demo/' + Date.now() + '.jpg', cert_data: data, cert_uploaded_at: new Date().toISOString() }); save(); return wait(true);
+    },
+    async certUrl(m) { const x = db.members.find((y) => y.id === m.id); return wait(x && x.cert_data); },
+    async fetchCert(m) { const u = await api.certUrl(m); return (await fetch(u)).blob(); },
+    async removeCert(m) { if (!isAdmin()) fail('권한이 없습니다.'); const x = db.members.find((y) => y.id === m.id); Object.assign(x, { cert_path: null, cert_data: null, cert_removed_at: new Date().toISOString() }); save(); return wait(true); },
     async backupAll() {
       if (!isAdmin()) fail('권한이 없습니다.');
-      const strip = (m) => { const { password, ...rest } = m; return rest; };
+      const strip = (m) => { const { password, cert_data, ...rest } = m; return rest; };
       return wait({ members: db.members.map(strip), payments: [...db.payments], posts: [...db.posts], comments: [...db.comments],
         events: [...db.events], rsvps: [...(db.rsvps || [])], files: db.files.map(({ data, ...f }) => f) });
     },

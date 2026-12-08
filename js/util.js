@@ -70,6 +70,21 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   };
+  // 휴대폰 사진을 작게 줄입니다 (긴 변 1600px, JPEG). 보통 0.1~0.3MB.
+  async function compressImage(file, maxSide = 1600, targetKB = 300) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('사진을 읽지 못했습니다. 다른 사진으로 해 주세요.')); i.src = url; });
+      const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      let q = 0.8, blob;
+      do { blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q)); q -= 0.1; } while (blob && blob.size > targetKB * 1024 && q > 0.35);
+      if (!blob) throw new Error('사진을 줄이지 못했습니다.');
+      return blob;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
   async function exportExcel(filename, sheetName, rows, title) {
     const headers = rows.length ? Object.keys(rows[0]) : ['내용'];
     try {
@@ -109,5 +124,5 @@
     saveBlob(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename + '.xlsx');
   }
 
-  window.U = { C, esc, digits, fmtPhone, fmtDate, fmtDateTime, ago, won, today, tierName, badge, extOf, uid, toast, ICON, exportExcel, exportWorkbook };
+  window.U = { C, esc, digits, fmtPhone, fmtDate, fmtDateTime, ago, won, today, tierName, badge, extOf, uid, toast, ICON, exportExcel, exportWorkbook, saveBlob, compressImage };
 })();

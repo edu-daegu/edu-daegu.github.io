@@ -1,5 +1,5 @@
 // 서비스 워커: 앱 설치, 빠른 실행(화면 파일 저장), 푸시 알림 표시
-const CACHE = 'assoc-app-v8';
+const CACHE = 'assoc-app-v9';
 const SHELL = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'js/util.js', 'js/api-demo.js', 'js/api-supabase.js', 'js/vendor/supabase.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/logo.png'];
 
 self.addEventListener('install', (e) => {

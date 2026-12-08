@@ -69,7 +69,30 @@
         options: { data: { name: d.name, phone: digits(d.phone), academy: d.academy, address: d.address, district: d.district, requested_tier: d.requested_tier, terms_version: d.terms_version } }
       }));
       if (!res.session) throw new Error('서버 설정에서 "Confirm email" 을 꺼 주세요. (설치 가이드 참고)');
-      session = res.session; return api.currentMember();
+      session = res.session;
+      if (d.cert) { try { await api.uploadCert(d.cert); } catch (e) { /* 승인 대기 화면에서 다시 올릴 수 있음 */ } }
+      return api.currentMember();
+    },
+
+    // 교습소 설립·운영 신고증명서 사진 (비공개 'certs' 보관함, 본인과 운영진만 볼 수 있음)
+    async uploadCert(blob) {
+      const me = await api.currentMember();
+      const path = `${uidNow()}/cert-${Date.now()}.jpg`;
+      must(await sb.storage.from('certs').upload(path, blob, { contentType: 'image/jpeg' }));
+      must(await sb.from('members').update({ cert_path: path }).eq('id', uidNow()));
+      if (me && me.cert_path && me.cert_path !== path) await sb.storage.from('certs').remove([me.cert_path]);
+      return true;
+    },
+    async certUrl(m) { return must(await sb.storage.from('certs').createSignedUrl(m.cert_path, 300)).signedUrl; },
+    async fetchCert(m) {
+      const r = await fetch(await api.certUrl(m));
+      if (!r.ok) throw new Error('증명서 사진을 내려받지 못했습니다.');
+      return r.blob();
+    },
+    async removeCert(m) {
+      must(await sb.storage.from('certs').remove([m.cert_path]));
+      must(await sb.from('members').update({ cert_path: null }).eq('id', m.id));
+      return true;
     },
     async signOut() { await sb.auth.signOut(); session = null; },
 
