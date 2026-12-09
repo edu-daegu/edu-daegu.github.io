@@ -224,10 +224,23 @@
 
     // 알림
     async savePushSubscription(sub) { db.subs = db.subs.filter((s) => s.endpoint !== sub.endpoint); db.subs.push({ ...sub, member_id: sid() }); save(); },
+    async vapidKey() { return wait('demo'); },
+    async initPush() { return wait('demo'); },
+    async kakao(b) {
+      if (!isAdmin()) fail('권한이 없습니다.');
+      if (b.action === 'status') return wait({ ready: false, price: 13, demo: true });
+      const yr = Number(b.unpaidYear || 0);
+      const n = b.test ? 1 : db.members.filter((m) => m.status === 'approved' && (b.levels || []).includes(m.tier) && !(yr && db.payments.some((p) => p.member_id === m.id && Number(p.year) === yr))).length;
+      if (b.action === 'count') return wait({ count: n, price: 13 });
+      fail('체험 모드에서는 알림톡을 보내지 않습니다. (대상 ' + n + '명)');
+    },
+    async listKakaoTemplates() { return wait([...(db.kakaoTpl || [])]); },
+    async addKakaoTemplate(t) { if (!isAdmin()) fail('권한이 없습니다.'); db.kakaoTpl = db.kakaoTpl || []; const row = { id: uid(), ...t, created_at: new Date().toISOString() }; db.kakaoTpl.push(row); save(); return wait(row); },
+    async deleteKakaoTemplate(id) { db.kakaoTpl = (db.kakaoTpl || []).filter((t) => t.id !== id); save(); return wait(true); },
     async sendPush({ levels, title, body }) {
       if (!isAdmin()) fail('권한이 없습니다.');
       const targets = db.members.filter((m) => m.status === 'approved' && levels.includes(m.tier)).length;
-      db.notifications.unshift({ id: uid(), title, body, levels, sent_count: 0, target_count: targets, created_at: new Date().toISOString() }); save();
+      db.notifications.unshift({ id: uid(), title, body, levels, channel: 'push', sent_count: 0, target_count: targets, created_at: new Date().toISOString() }); save();
       return wait({ sent: 0, targets, demo: true });
     },
     async listNotifications() { if (!isAdmin()) return []; return wait(db.notifications.slice(0, 20)); }

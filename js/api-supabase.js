@@ -41,6 +41,17 @@
     return data;
   }
 
+  // 서버 함수 호출 (오류 문구를 한국어로)
+  async function fnCall(name, body) {
+    const { data, error } = await sb.functions.invoke(name, { body });
+    if (error) {
+      let msg = '';
+      try { msg = (await error.context.json()).error; } catch (e) { }
+      throw new Error(msg || `서버 함수(${name})에 연결하지 못했습니다. 설치되어 있는지 확인해 주세요.`);
+    }
+    return data;
+  }
+
   function loadScript(src) {
     return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('서버 연결 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')); document.head.appendChild(s); });
   }
@@ -203,12 +214,15 @@
     async savePushSubscription(sub) {
       must(await sb.from('push_subscriptions').upsert({ member_id: uidNow(), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }, { onConflict: 'endpoint' }));
     },
-    async sendPush({ levels, title, body, url }) {
-      const { data, error } = await sb.functions.invoke('send-push', { body: { levels, title, body, url } });
-      if (error) throw new Error('알림 발송 실패: 서버의 send-push 함수가 설치되어 있는지 확인해 주세요.');
-      return data;
-    },
-    async listNotifications() { return must(await sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(20)); }
+    async sendPush({ levels, title, body, url, unpaidYear }) { return fnCall('send-push', { levels, title, body, url, unpaidYear }); },
+    async vapidKey() { const { data } = await sb.rpc('vapid_public_key'); return data || ''; },
+    async initPush() { return (await fnCall('send-push', { action: 'init' })).publicKey || ''; },
+    // 카카오 알림톡
+    async kakao(body) { return fnCall('send-kakao', body); },
+    async listKakaoTemplates() { return must(await sb.from('kakao_templates').select('*').order('created_at')); },
+    async addKakaoTemplate(t) { return must(await sb.from('kakao_templates').insert(t).select().single()); },
+    async deleteKakaoTemplate(id) { must(await sb.from('kakao_templates').delete().eq('id', id)); return true; },
+    async listNotifications() { return must(await sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(30)); }
   };
 
   window.ServerAPI = api;

@@ -419,7 +419,7 @@
   VIEWS.write = async (boardId) => {
     const b = boardOf(boardId);
     if (S.level < b.write) return go('board/' + b.id);
-    const canPush = isAdmin() && b.id === 'notice' && (api.mode === 'demo' || C.VAPID_PUBLIC_KEY);
+    const canPush = isAdmin() && b.id === 'notice' && (api.mode === 'demo' || pushKey());
     root.innerHTML = page(`
       ${topbar(b.name + ' 글쓰기', 'board/' + b.id)}
       ${b.note ? `<div class="warn">${esc(b.note)}</div>` : ''}
@@ -586,7 +586,7 @@
 
   // ---------- 내 정보 ----------
   VIEWS.me = async () => {
-    const pushReady = (api.mode === 'demo' || C.VAPID_PUBLIC_KEY) && 'serviceWorker' in navigator && 'PushManager' in window;
+    const pushReady = (api.mode === 'demo' || pushKey()) && 'serviceWorker' in navigator && 'PushManager' in window;
     const perm = window.Notification ? Notification.permission : 'unsupported';
     root.innerHTML = page(`
       <h1 class="page-title">내 정보</h1>
@@ -625,7 +625,8 @@
       if (perm !== 'granted') return toast('알림이 허용되지 않았습니다.');
       if (api.mode === 'demo') { toast('체험 모드에서는 알림 연결만 확인합니다.'); return render(); }
       const reg = await navigator.serviceWorker.ready;
-      const key = Uint8Array.from(atob(C.VAPID_PUBLIC_KEY.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - C.VAPID_PUBLIC_KEY.length % 4) % 4)), (c) => c.charCodeAt(0));
+      const pk = pushKey(); if (!pk) return toast('알림 준비가 아직 안 되었습니다. 운영진에게 문의해 주세요.');
+      const key = Uint8Array.from(atob(pk.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - pk.length % 4) % 4)), (c) => c.charCodeAt(0));
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       await api.savePushSubscription(sub.toJSON());
@@ -922,34 +923,104 @@
     root.querySelectorAll('[data-delpay]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); if (confirm('이 납부 기록을 취소할까요?')) { try { await api.deletePayment(a.dataset.delpay); render(); } catch (err) { errMsg(err); } } });
   };
 
+  const pushKey = () => C.VAPID_PUBLIC_KEY || S.vapid || '';
+
   // ---------- 운영진: 단체 알림 ----------
-  const notifyState = { levels: new Set(C.TIERS.map((_, i) => i)) };
+  const notifyState = { levels: new Set(C.TIERS.map((_, i) => i)), tab: 'push', unpaid: false, tpl: '', vars: {} };
   VIEWS['admin/notify'] = async () => {
-    const hist = await api.listNotifications();
-    const st = notifyState;
-    const ready = api.mode === 'demo' || C.VAPID_PUBLIC_KEY;
+    const st = notifyState, year = new Date().getFullYear();
+    // 앱 알림 키가 아직 없으면 서버가 처음 한 번 만들게 함
+    if (api.mode !== 'demo' && !pushKey()) { try { S.vapid = await api.initPush(); } catch (e) { /* 함수 미설치 */ } }
+    const [hist, tpls, kstat] = await Promise.all([api.listNotifications(), api.listKakaoTemplates().catch(() => []), api.kakao({ action: 'status' }).catch(() => ({ ready: false, price: 13, missing: true }))]);
+    const ready = api.mode === 'demo' || pushKey();
+    const tpl = tpls.find((t) => t.id === st.tpl) || tpls[0];
+    if (tpl) st.tpl = tpl.id;
+    const AUTO = ['이름', '교습소명'];
+    const varNames = tpl ? [...new Set([...tpl.content.matchAll(/#\{([^}]+)\}/g)].map((m) => m[1]))] : [];
+    const preview = () => tpl ? tpl.content.replace(/#\{([^}]+)\}/g, (_, n) => n === '이름' ? S.me.name : n === '교습소명' ? S.me.academy : (st.vars[n] || `[${n}]`)) : '';
+    const levelChips = `<fieldset style="border:0;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:8px">받는 등급 (여러 개 선택)</legend>
+      <div class="chips">${C.TIERS.map((t, i) => `<button type="button" class="chip ${st.levels.has(i) ? 'on-accent' : ''}" aria-pressed="${st.levels.has(i)}" data-lv="${i}">${esc(t)}</button>`).join('')}</div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="unpaid" ${st.unpaid ? 'checked' : ''}>${year}년 회비 미납자만</label></fieldset>`;
     root.innerHTML = page(`
       ${topbar('단체 알림 보내기', 'home')}
-      ${ready ? '' : '<div class="warn">푸시 알림 설정(VAPID 키)이 아직 없습니다. 설치 가이드의 "푸시 알림 켜기"를 먼저 해 주세요.</div>'}
+      <div class="seg">${[['push', '앱 알림 (무료)'], ['kakao', '카카오 알림톡']].map(([k, t]) => `<button data-tab="${k}" class="${st.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${st.tab === 'push' ? `
+      ${ready ? '' : '<div class="warn">앱 알림 서버 기능(send-push)이 아직 설치되지 않았습니다.</div>'}
       <form id="f" class="stack">
-        <fieldset style="border:0;padding:0;margin:0"><legend class="small" style="font-weight:600;margin-bottom:8px">받는 등급 (여러 개 선택)</legend>
-          <div class="chips">${C.TIERS.map((t, i) => `<button type="button" class="chip ${st.levels.has(i) ? 'on-accent' : ''}" aria-pressed="${st.levels.has(i)}" data-lv="${i}">${esc(t)}</button>`).join('')}</div></fieldset>
+        ${levelChips}
         <label class="field">제목<input class="input" name="title" required maxlength="60" placeholder="예) 정기연수 안내"></label>
         <label class="field">내용<textarea class="input" name="body" required maxlength="200" style="min-height:120px"></textarea></label>
-        <div class="note">앱에서 알림을 켠 회원에게만 갑니다. 아이폰은 홈 화면에 앱을 추가하고 알림을 켠 경우에만 받습니다.</div>
-        <button class="btn btn-primary btn-block" ${ready ? '' : 'disabled'}>보내기</button>
-      </form>
+        <div class="note">앱에서 알림을 켠 회원에게만 갑니다. 아이폰은 홈 화면에 앱을 추가하고 알림을 켠 경우에만 받습니다. 비용은 들지 않습니다.</div>
+        <button class="btn btn-primary btn-block" ${ready ? '' : 'disabled'}>앱 알림 보내기</button>
+      </form>` : `
+      ${kstat.ready ? '' : `<div class="warn">${kstat.demo ? '체험 모드에서는 알림톡을 실제로 보내지 않습니다.' : '알림톡 설정이 아직 없습니다. 솔라피 가입, 카카오톡 채널 연결, 문구 틀 심사 후 서버에 키를 넣으면 보낼 수 있습니다. (운영 안내서 참고)'}</div>`}
+      ${tpls.length ? `<form id="k" class="stack">
+        <label class="field">문구 틀<select class="input" name="tpl">${tpls.map((t) => `<option value="${t.id}" ${t.id === st.tpl ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+        ${varNames.filter((n) => !AUTO.includes(n)).map((n) => `<label class="field">${esc(n)}<input class="input" data-var="${esc(n)}" value="${esc(st.vars[n] || '')}" maxlength="100" required></label>`).join('')}
+        ${varNames.some((n) => AUTO.includes(n)) ? '<span class="small muted">#{이름}, #{교습소명} 은 받는 회원마다 자동으로 채워집니다.</span>' : ''}
+        <div class="field">미리보기<div class="kakao-bubble" id="kprev">${esc(preview())}</div></div>
+        ${levelChips}
+        <div class="note" id="kcount">받을 회원 수를 계산하는 중…</div>
+        <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><button type="button" class="btn btn-ghost btn-sm" id="ktest">나에게 먼저</button><button class="btn btn-primary btn-sm">알림톡 보내기</button></div>
+      </form>` : '<div class="empty">등록된 문구 틀이 없습니다. 카카오 심사를 통과한 문구 틀을 아래에서 등록해 주세요.</div>'}
+      <details class="card"><summary style="font-weight:700;cursor:pointer">문구 틀 관리 (${tpls.length}개)</summary>
+        <ul class="list">${tpls.map((t) => `<li class="row" style="padding:10px 0"><div class="grow"><b>${esc(t.name)}</b><div class="small muted">템플릿 ID ${esc(t.template_id)}</div></div><button class="btn btn-ghost btn-sm" data-deltpl="${t.id}">삭제</button></li>`).join('')}</ul>
+        <form id="addtpl" class="stack" style="margin-top:10px">
+          <label class="field">이름<input class="input" name="name" required maxlength="30" placeholder="예) 연수 안내"></label>
+          <label class="field">템플릿 ID (솔라피에 표시된 값)<input class="input" name="template_id" required maxlength="80"></label>
+          <label class="field">문구 (심사 통과한 내용 그대로)<textarea class="input" name="content" required style="min-height:160px" placeholder="#{이름} 원장님, ..."></textarea></label>
+          <button class="btn btn-soft btn-sm">문구 틀 등록</button>
+        </form>
+      </details>`}
       <section><h2 style="margin:0;font-size:17px">보낸 기록</h2>
-        <ul class="list">${hist.map((h) => `<li style="padding:12px 0"><b>${esc(h.title)}</b><div class="small muted">${esc(fmtDate(h.created_at))} · ${(h.levels || []).map(tierName).join(', ')} · ${h.sent_count ?? 0}건 발송</div></li>`).join('') || '<li class="empty">보낸 알림이 없습니다.</li>'}</ul></section>`, 'me');
-    root.querySelectorAll('[data-lv]').forEach((b) => b.onclick = () => { const v = Number(b.dataset.lv); st.levels.has(v) ? st.levels.delete(v) : st.levels.add(v); b.classList.toggle('on-accent'); b.setAttribute('aria-pressed', st.levels.has(v)); });
+        <ul class="list">${hist.map((h) => `<li style="padding:12px 0"><b>${esc(h.title)}</b> <span class="badge ${h.channel === 'kakao' ? 'l3' : 'l1'}">${h.channel === 'kakao' ? '알림톡' : '앱 알림'}</span><div class="small muted">${esc(fmtDate(h.created_at))} · ${(h.levels || []).map(tierName).join(', ')} · ${h.sent_count ?? 0}건 발송${h.target_count != null ? ` / 대상 ${h.target_count}명` : ''}</div></li>`).join('') || '<li class="empty">보낸 알림이 없습니다.</li>'}</ul></section>`, 'me');
+
+    root.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { st.tab = b.dataset.tab; render(); });
+    const unp = document.getElementById('unpaid');
+    const sel = () => ({ levels: [...st.levels], unpaidYear: st.unpaid ? year : null });
+    const who = () => `${[...st.levels].sort().map(tierName).join(', ')}${st.unpaid ? ` (${year}년 회비 미납자만)` : ''}`;
+    let recount = () => {};
+    root.querySelectorAll('[data-lv]').forEach((b) => b.onclick = () => { const v = Number(b.dataset.lv); st.levels.has(v) ? st.levels.delete(v) : st.levels.add(v); b.classList.toggle('on-accent'); b.setAttribute('aria-pressed', st.levels.has(v)); recount(); });
+    if (unp) unp.onchange = () => { st.unpaid = unp.checked; recount(); };
+
     const f = document.getElementById('f');
-    f.onsubmit = async (e) => {
+    if (f) f.onsubmit = async (e) => {
       e.preventDefault(); if (!st.levels.size) return toast('받는 등급을 골라 주세요.');
-      if (!confirm(`${[...st.levels].sort().map(tierName).join(', ')}에게 알림을 보낼까요?`)) return;
-      const b = f.querySelector('button[type=submit], button:not([type])'); b.disabled = true;
-      try { const r = await api.sendPush({ levels: [...st.levels], title: f.title.value.trim(), body: f.body.value.trim(), url: '#home' }); toast(r.demo ? `체험 모드: 대상 ${r.targets}명 (실제로는 보내지 않음)` : `${r.sent}건 보냈습니다.`); render(); }
+      if (!confirm(`${who()}에게 앱 알림을 보낼까요?`)) return;
+      const b = f.querySelector('button:not([type=button])'); b.disabled = true;
+      try { const r = await api.sendPush({ ...sel(), title: f.title.value.trim(), body: f.body.value.trim(), url: '#home' }); toast(r.demo ? `체험 모드: 대상 ${r.targets}명 (실제로는 보내지 않음)` : `${r.sent}건 보냈습니다.`); render(); }
       catch (err) { errMsg(err); b.disabled = false; }
     };
+
+    const k = document.getElementById('k');
+    if (k) {
+      const cnt = document.getElementById('kcount');
+      let n = 0;
+      recount = async () => {
+        if (!st.levels.size) { cnt.textContent = '받는 등급을 골라 주세요.'; n = 0; return; }
+        try { const r = await api.kakao({ action: 'count', ...sel() }); n = r.count; cnt.textContent = `받을 회원 ${n.toLocaleString()}명 · 예상 비용 약 ${(n * r.price).toLocaleString()}원 (부가세 별도, 건당 ${r.price}원)`; }
+        catch (e) { cnt.textContent = '받을 회원 수를 계산하지 못했습니다. (send-kakao 서버 기능 설치 필요)'; }
+      };
+      recount();
+      k.tpl.onchange = () => { st.tpl = k.tpl.value; st.vars = {}; render(); };
+      k.querySelectorAll('[data-var]').forEach((inp) => inp.oninput = () => { st.vars[inp.dataset.var] = inp.value; document.getElementById('kprev').textContent = preview(); });
+      const send = async (test) => {
+        const body = { templateId: st.tpl, variables: st.vars, ...sel(), test };
+        if (!test) { if (!st.levels.size) return toast('받는 등급을 골라 주세요.'); if (!confirm(`${who()} ${n.toLocaleString()}명에게 알림톡을 보낼까요?\n예상 비용 약 ${(n * (kstat.price || 13)).toLocaleString()}원 (부가세 별도)`)) return; }
+        const btns = k.querySelectorAll('button'); btns.forEach((x) => { x.disabled = true; });
+        try { const r = await api.kakao(body); toast(`${r.sent}건 보냈습니다${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.errors && r.errors.length ? ` (${r.errors[0]})` : ''}`); if (!test) render(); }
+        catch (err) { errMsg(err); }
+        btns.forEach((x) => { x.disabled = false; });
+      };
+      document.getElementById('ktest').onclick = () => { if (!k.reportValidity()) return; send(true); };
+      k.onsubmit = (e) => { e.preventDefault(); send(false); };
+    }
+    const at = document.getElementById('addtpl');
+    if (at) at.onsubmit = async (e) => {
+      e.preventDefault();
+      try { const t = await api.addKakaoTemplate({ name: at.name.value.trim(), template_id: at.template_id.value.trim(), content: at.content.value.replace(/\r\n/g, '\n') }); st.tpl = t.id; toast('문구 틀을 등록했습니다.'); render(); } catch (err) { errMsg(err); }
+    };
+    root.querySelectorAll('[data-deltpl]').forEach((b) => b.onclick = async () => { if (!confirm('이 문구 틀을 삭제할까요?')) return; try { await api.deleteKakaoTemplate(b.dataset.deltpl); if (st.tpl === b.dataset.deltpl) st.tpl = ''; render(); } catch (err) { errMsg(err); } });
   };
 
   // ---------- 운영진: 일정 등록 ----------
@@ -1025,7 +1096,7 @@
   // ---------- 시작 ----------
   async function start() {
     root.innerHTML = '<div class="spinner" aria-label="불러오는 중"></div>';
-    try { await api.init(); await refreshMe(); }
+    try { await api.init(); await refreshMe(); try { S.vapid = await api.vapidKey(); } catch (e) { S.vapid = ''; } }
     catch (e) { root.innerHTML = `<main class="screen"><div class="empty">${esc(e.message)}</div><button class="btn btn-primary" onclick="location.reload()">다시 시도</button></main>`; return; }
     window.addEventListener('hashchange', render);
     render();

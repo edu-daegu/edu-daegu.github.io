@@ -1,5 +1,5 @@
 // 서비스 워커: 앱 설치, 빠른 실행(화면 파일 저장), 푸시 알림 표시
-const CACHE = 'assoc-app-v9';
+const CACHE = 'assoc-app-v10';
 const SHELL = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'js/util.js', 'js/api-demo.js', 'js/api-supabase.js', 'js/vendor/supabase.min.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/logo.png'];
 
 self.addEventListener('install', (e) => {
@@ -14,7 +14,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
+    // no-cache: 매번 서버에 '바뀌었는지'만 확인 (바뀌지 않았으면 아주 작은 응답) → 고친 내용이 바로 반영됨
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
       return res;
