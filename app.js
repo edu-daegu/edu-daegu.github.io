@@ -605,11 +605,10 @@
       </div>
       <a class="btn btn-soft" href="#dues">${ICON.won} 회비 납부 내역</a>
       <a class="btn btn-soft" href="#inbox">${ICON.bell || ''} 받은 알림함</a>
-      <section class="card stack" style="gap:8px"><b>앱 알림</b>
-        ${!pushReady ? `<span class="small muted">${isIOS() && !standalone() ? '아이폰은 먼저 홈 화면에 앱을 추가한 뒤, 추가된 아이콘으로 열어야 알림을 켤 수 있습니다.' : '이 기기에서는 앱 알림을 쓸 수 없습니다.'}</span>`
-          : perm === 'granted' ? '<span class="small muted">알림이 켜져 있습니다.</span><button class="btn btn-ghost btn-sm" id="push" style="align-self:flex-start">알림 다시 연결</button>'
-          : perm === 'denied' ? '<span class="small muted">알림이 차단되어 있습니다. 휴대폰 설정 → 앱(또는 브라우저) → 알림에서 허용해 주세요.</span>'
-          : '<span class="small muted">공지와 일정 알림을 받으려면 켜 주세요.</span><button class="btn btn-primary btn-sm" id="push" style="align-self:flex-start">알림 켜기</button>'}
+      <section class="card stack push-card" id="pushcard" style="gap:10px">
+        <div class="row between"><b>앱 알림</b><span class="push-state" id="pstate">확인 중…</span></div>
+        <span class="small muted" id="pmsg"></span>
+        <div class="row" id="pbtns" style="gap:8px;flex-wrap:wrap"></div>
       </section>
       ${installHint()}
       ${isAdmin() ? `<section class="card stack" style="gap:8px"><b>운영진</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -618,9 +617,48 @@
       <button class="btn btn-ghost" id="out">로그아웃</button>
       <p class="small muted" style="text-align:center;margin:0">휴대폰 번호 변경은 운영진에게 요청해 주세요.</p>`, 'me');
     document.getElementById('out').onclick = async () => { await api.signOut(); setMe(null); go('login'); };
-    const pb = document.getElementById('push'); if (pb) pb.onclick = enablePush;
+    showPushState(pushReady);
     bindInstall();
   };
+
+  // 이 기기의 앱 알림이 실제로 켜져 있는지 확인: 휴대폰 허용 + 이 기기 등록 + 서버에 저장, 세 가지가 모두 되어야 '켜짐'
+  async function pushStatus() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) return { state: 'unsupported' };
+    if (Notification.permission === 'denied') return { state: 'blocked' };
+    if (Notification.permission !== 'granted') return { state: 'off' };
+    if (api.mode === 'demo') return { state: 'on' };
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub) return { state: 'off' };
+      return (await api.hasPushSubscription(sub.endpoint)) ? { state: 'on', sub } : { state: 'off', sub };
+    } catch (e) { return { state: 'off' }; }
+  }
+  async function showPushState(pushReady) {
+    const st = document.getElementById('pstate'), msg = document.getElementById('pmsg'), btns = document.getElementById('pbtns'), card = document.getElementById('pushcard');
+    if (!st) return;
+    const set = (cls, label, text, buttons) => { st.className = 'push-state ' + cls; st.textContent = label; card.className = 'card stack push-card ' + cls; msg.textContent = text; btns.innerHTML = buttons; };
+    if (!pushReady) {
+      const ios = isIOS() && !standalone();
+      return set('na', '사용 불가', ios ? '아이폰은 먼저 홈 화면에 앱을 추가한 뒤, 추가된 아이콘으로 열어야 알림을 켤 수 있습니다.' : '이 기기(또는 브라우저)에서는 앱 알림을 쓸 수 없습니다.', '');
+    }
+    const s = await pushStatus();
+    if (s.state === 'on') set('on', '● 켜짐', '이 휴대폰으로 공지·일정·개별 알림을 받습니다.', '<button class="btn btn-soft btn-sm" id="ptest">시험 알림 받기</button><button class="btn btn-ghost btn-sm" id="poff">알림 끄기</button>');
+    else if (s.state === 'blocked') set('blocked', '● 차단됨', '휴대폰에서 이 앱의 알림이 막혀 있습니다. 휴대폰 설정 → 애플리케이션(또는 크롬) → 알림에서 허용한 뒤 다시 열어 주세요.', '');
+    else if (s.state === 'unsupported') set('na', '사용 불가', '이 기기(또는 브라우저)에서는 앱 알림을 쓸 수 없습니다.', '');
+    else set('off', '● 꺼짐', '지금은 알림을 받지 않습니다. 켜 두면 공지와 일정, 개별 알림을 바로 받을 수 있습니다.', '<button class="btn btn-primary btn-sm" id="pon">알림 켜기</button>');
+    const on = document.getElementById('pon'); if (on) on.onclick = enablePush;
+    const off = document.getElementById('poff');
+    if (off) off.onclick = async () => {
+      if (!confirm('이 휴대폰에서 앱 알림을 끌까요?')) return;
+      try { if (s.sub) { await api.deletePushSubscription(s.sub.endpoint); await s.sub.unsubscribe(); } toast('알림을 껐습니다.'); render(); } catch (e) { errMsg(e); }
+    };
+    const t = document.getElementById('ptest');
+    if (t) t.onclick = async () => {
+      try { const reg = await navigator.serviceWorker.ready; await reg.showNotification('대구교습소연합회', { body: '알림이 잘 오고 있습니다. 이 알림이 보이면 정상입니다.', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' }); toast('시험 알림을 보냈습니다. 휴대폰 알림창을 확인해 보세요.'); }
+      catch (e) { errMsg(e); }
+    };
+  }
 
   async function enablePush() {
     try {
@@ -631,6 +669,11 @@
       const pk = pushKey(); if (!pk) return toast('알림 준비가 아직 안 되었습니다. 운영진에게 문의해 주세요.');
       const key = Uint8Array.from(atob(pk.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - pk.length % 4) % 4)), (c) => c.charCodeAt(0));
       let sub = await reg.pushManager.getSubscription();
+      // 예전 키로 등록된 기기면 새 키로 다시 등록
+      if (sub && sub.options && sub.options.applicationServerKey) {
+        const old = new Uint8Array(sub.options.applicationServerKey);
+        if (old.length !== key.length || old.some((v, i) => v !== key[i])) { await sub.unsubscribe(); sub = null; }
+      }
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       await api.savePushSubscription(sub.toJSON());
       toast('알림을 켰습니다.'); render();

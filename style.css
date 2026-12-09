@@ -254,3 +254,11 @@ dl.info dd { margin: 0; font-weight: 600; text-align: right; }
 /* 받은 알림 */
 .msg-card { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--ink); border: 1px solid var(--gold); background: var(--gold-soft); }
 .dot-new { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--alert); margin-right: 6px; vertical-align: 2px; }
+
+/* 앱 알림 상태 표시 (켜짐/꺼짐/차단됨) */
+.push-state { font-size: 14px; font-weight: 800; padding: 5px 12px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.push-state.on { background: #E3F1EA; color: #1F6B4A; }
+.push-state.off { background: #F1ECE2; color: #6B5B3E; }
+.push-state.blocked { background: #FBE7DE; color: #9A3B0B; }
+.push-card.on { border-color: #9CCBB3; }
+.push-card.blocked { border-color: #E8B9A2; }

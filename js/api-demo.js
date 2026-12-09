@@ -223,6 +223,8 @@
     async deletePayment(id) { if (!isAdmin()) fail('권한이 없습니다.'); db.payments = db.payments.filter((p) => p.id !== id); save(); return wait(true); },
 
     // 알림
+    async hasPushSubscription(endpoint) { return wait((db.subs || []).some((s) => s.endpoint === endpoint && s.member_id === sid())); },
+    async deletePushSubscription(endpoint) { db.subs = (db.subs || []).filter((s) => s.endpoint !== endpoint); save(); return wait(true); },
     async savePushSubscription(sub) { db.subs = db.subs.filter((s) => s.endpoint !== sub.endpoint); db.subs.push({ ...sub, member_id: sid() }); save(); },
     async vapidKey() { return wait('demo'); },
     async initPush() { return wait('demo'); },

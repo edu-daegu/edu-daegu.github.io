@@ -211,6 +211,8 @@
     async deletePayment(id) { must(await sb.from('payments').delete().eq('id', id)); return true; },
 
     // 알림
+    async hasPushSubscription(endpoint) { const { data } = await sb.from('push_subscriptions').select('id').eq('endpoint', endpoint).eq('member_id', uidNow()).maybeSingle(); return !!data; },
+    async deletePushSubscription(endpoint) { must(await sb.from('push_subscriptions').delete().eq('endpoint', endpoint)); return true; },
     async savePushSubscription(sub) {
       must(await sb.from('push_subscriptions').upsert({ member_id: uidNow(), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }, { onConflict: 'endpoint' }));
     },
