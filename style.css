@@ -250,3 +250,7 @@ dl.info dd { margin: 0; font-weight: 600; text-align: right; }
 
 /* 알림톡 미리보기 (카카오톡 말풍선 느낌) */
 .kakao-bubble { white-space: pre-wrap; background: #FEE500; color: #191919; border-radius: 4px 16px 16px 16px; padding: 14px 16px; font-size: 14px; line-height: 1.6; max-width: 100%; }
+
+/* 받은 알림 */
+.msg-card { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--ink); border: 1px solid var(--gold); background: var(--gold-soft); }
+.dot-new { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--alert); margin-right: 6px; vertical-align: 2px; }

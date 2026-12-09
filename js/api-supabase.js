@@ -214,7 +214,15 @@
     async savePushSubscription(sub) {
       must(await sb.from('push_subscriptions').upsert({ member_id: uidNow(), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth }, { onConflict: 'endpoint' }));
     },
-    async sendPush({ levels, title, body, url, unpaidYear }) { return fnCall('send-push', { levels, title, body, url, unpaidYear }); },
+    async sendPush(b) { return fnCall('send-push', b); },
+    // 받은 알림함
+    async myMessages() { return must(await sb.from('member_messages').select('*').eq('member_id', uidNow()).order('created_at', { ascending: false }).limit(50)); },
+    async markRead(ids) { if (ids.length) must(await sb.from('member_messages').update({ read_at: new Date().toISOString() }).in('id', ids)); return true; },
+    async messagesFor(memberId) { return must(await sb.from('member_messages').select('*').eq('member_id', memberId).order('created_at', { ascending: false }).limit(10)); },
+    async addMessage(m) { return must(await sb.from('member_messages').insert({ ...m, sent_by: uidNow() }).select().single()); },
+    // 운영진 설정
+    async getSetting(key) { const { data } = await sb.from('app_settings').select('value').eq('key', key).maybeSingle(); return data ? data.value : null; },
+    async saveSetting(key, value) { must(await sb.from('app_settings').upsert({ key, value, updated_at: new Date().toISOString() })); return true; },
     async vapidKey() { const { data } = await sb.rpc('vapid_public_key'); return data || ''; },
     async initPush() { return (await fnCall('send-push', { action: 'init' })).publicKey || ''; },
     // 카카오 알림톡

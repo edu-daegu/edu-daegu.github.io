@@ -237,7 +237,22 @@
     async listKakaoTemplates() { return wait([...(db.kakaoTpl || [])]); },
     async addKakaoTemplate(t) { if (!isAdmin()) fail('권한이 없습니다.'); db.kakaoTpl = db.kakaoTpl || []; const row = { id: uid(), ...t, created_at: new Date().toISOString() }; db.kakaoTpl.push(row); save(); return wait(row); },
     async deleteKakaoTemplate(id) { db.kakaoTpl = (db.kakaoTpl || []).filter((t) => t.id !== id); save(); return wait(true); },
-    async sendPush({ levels, title, body }) {
+    async myMessages() { return wait((db.msgs || []).filter((m) => m.member_id === sid()).sort((a, b) => b.created_at.localeCompare(a.created_at))); },
+    async markRead(ids) { (db.msgs || []).forEach((m) => { if (ids.includes(m.id)) m.read_at = new Date().toISOString(); }); save(); return wait(true); },
+    async messagesFor(memberId) { return wait((db.msgs || []).filter((m) => m.member_id === memberId).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 10)); },
+    async addMessage(m) { if (!isAdmin()) fail('권한이 없습니다.'); db.msgs = db.msgs || []; const row = { id: uid(), ...m, sent_by: sid(), created_at: new Date().toISOString(), read_at: null }; db.msgs.push(row); save(); return wait(row); },
+    async getSetting(key) { return wait((db.settings || {})[key] ?? null); },
+    async saveSetting(key, value) { if (!isAdmin()) fail('권한이 없습니다.'); db.settings = db.settings || {}; db.settings[key] = value; save(); return wait(true); },
+    async sendPush(b) {
+      if (!isAdmin()) fail('권한이 없습니다.');
+      if (b.memberIds && b.memberIds.length) {
+        db.msgs = db.msgs || [];
+        b.memberIds.forEach((id) => db.msgs.push({ id: uid(), member_id: id, kind: b.kind || 'personal', title: b.title, body: b.body || '', sent_by: sid(), created_at: new Date().toISOString(), read_at: null }));
+        save(); return wait({ sent: 0, targets: b.memberIds.length, inbox: b.memberIds.length, demo: true });
+      }
+      return api.sendPushLevels(b);
+    },
+    async sendPushLevels({ levels, title, body }) {
       if (!isAdmin()) fail('권한이 없습니다.');
       const targets = db.members.filter((m) => m.status === 'approved' && levels.includes(m.tier)).length;
       db.notifications.unshift({ id: uid(), title, body, levels, channel: 'push', sent_count: 0, target_count: targets, created_at: new Date().toISOString() }); save();

@@ -209,7 +209,8 @@
   // ---------- 홈 ----------
   VIEWS.home = async () => {
     await refreshMe(); if (!S.me || S.me.status !== 'approved') return go(S.me ? 'pending' : 'login');
-    const [events, rsvps, notices, pending, pays] = await Promise.all([api.listEvents(), api.myRsvps(), api.listPosts('notice'), isAdmin() ? api.countPending() : 0, api.myPayments()]);
+    const [events, rsvps, notices, pending, pays, msgs] = await Promise.all([api.listEvents(), api.myRsvps(), api.listPosts('notice'), isAdmin() ? api.countPending() : 0, api.myPayments(), api.myMessages().catch(() => [])]);
+    const unread = msgs.filter((m) => !m.read_at);
     const counts = isAdmin() ? await Promise.all(events.map((e) => (e.rsvp_open !== false ? api.rsvpCount(e.id) : null))) : [];
     const year = new Date().getFullYear();
     const duesPaid = pays.some((p) => Number(p.year) === year);
@@ -237,6 +238,7 @@
           <a href="#dues" class="status-chip ${duesPaid ? 'paid' : 'unpaid'}">${year}년 회비${duesPaid ? '납부' : '미납'}</a>
         </div>
       </header>
+      ${unread.length ? `<a class="card msg-card" href="#inbox"><span class="small" style="color:var(--gold-ink);font-weight:700">새 알림 ${unread.length}건</span><b>${esc(unread[0].title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(unread[0].body || '').slice(0, 90))}${String(unread[0].body || '').length > 90 ? '…' : ''}</span><span class="small" style="color:var(--accent);font-weight:600">알림함에서 보기 ›</span></a>` : ''}
       ${installHint()}
       ${ev || ''}
       <nav class="quick" aria-label="바로가기">${q.map(([h, t, i]) => `<a href="#${h}"><span class="ic">${i}</span>${t}</a>`).join('')}</nav>
@@ -602,6 +604,7 @@
         <a class="btn btn-ghost btn-sm" href="#me-password">비밀번호 변경</a>
       </div>
       <a class="btn btn-soft" href="#dues">${ICON.won} 회비 납부 내역</a>
+      <a class="btn btn-soft" href="#inbox">${ICON.bell || ''} 받은 알림함</a>
       <section class="card stack" style="gap:8px"><b>앱 알림</b>
         ${!pushReady ? `<span class="small muted">${isIOS() && !standalone() ? '아이폰은 먼저 홈 화면에 앱을 추가한 뒤, 추가된 아이콘으로 열어야 알림을 켤 수 있습니다.' : '이 기기에서는 앱 알림을 쓸 수 없습니다.'}</span>`
           : perm === 'granted' ? '<span class="small muted">알림이 켜져 있습니다.</span><button class="btn btn-ghost btn-sm" id="push" style="align-self:flex-start">알림 다시 연결</button>'
@@ -658,6 +661,7 @@
       </li>`;
     root.innerHTML = page(`
       ${topbar('회원 관리', 'home')}
+      <a class="btn btn-ghost btn-sm" href="#admin/welcome" style="align-self:flex-start">가입 승인 메시지 설정</a>
       <div class="seg">${[['pending', '승인 대기'], ['all', '이용 회원'], ['left', '탈퇴 회원']].map(([k, t]) => `<button data-mt="${k}" class="${st.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <form id="sf" class="row"><input class="input grow" name="q" type="search" placeholder="이름·교습소·전화번호 검색" value="${esc(st.q)}"><button class="btn btn-dark btn-sm" style="min-height:50px">검색</button></form>
       <div class="small muted">${{ pending: '승인 대기', all: '이용 회원', left: '탈퇴 회원' }[st.tab]} ${st.total}명</div>
@@ -667,7 +671,7 @@
     document.getElementById('sf').onsubmit = (e) => { e.preventDefault(); st.q = e.target.q.value; render(); };
     const more = document.getElementById('more'); if (more) more.onclick = async () => { await load(true); st.keep = true; render(); };
     const act = async (fn, msg) => { try { await fn(); toast(msg); render(); } catch (e) { errMsg(e); } };
-    root.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => act(() => api.updateMember(b.dataset.approve, { status: 'approved', tier: Number(document.getElementById('t-' + b.dataset.approve).value) }), '승인했습니다.'));
+    root.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => act(async () => { const tier = Number(document.getElementById('t-' + b.dataset.approve).value); await api.updateMember(b.dataset.approve, { status: 'approved', tier }); const row = st.rows.find((x) => x.id === b.dataset.approve); await sendWelcome(row && { ...row, tier }); }, '승인하고 가입 승인 메시지를 보냈습니다.'));
     root.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => confirm('가입을 거절할까요?') && act(() => api.updateMember(b.dataset.reject, { status: 'rejected' }), '거절했습니다.'));
   };
 
@@ -676,6 +680,7 @@
     const m = await api.getMember(id);
     if (!m) { root.innerHTML = page(`${topbar('회원 관리', 'admin/members')}<div class="empty">회원을 찾을 수 없습니다.</div>`, 'me'); return; }
     const self = m.id === S.me.id;
+    const [sentMsgs, ktpls] = await Promise.all([api.messagesFor(m.id).catch(() => []), api.listKakaoTemplates().catch(() => [])]);
     const statusName = { approved: '이용 중', pending: '승인 대기', rejected: '가입 거절', left: '탈퇴' }[m.status] || m.status;
     root.innerHTML = page(`
       ${topbar(m.name + ' 원장님', 'admin/members')}
@@ -700,6 +705,16 @@
         <button class="btn btn-ghost btn-sm" id="cert-dl">이 기기에 내려받기</button>`
         : `<span class="small muted">${m.cert_removed_at ? `백업 저장소 '증명서' 폴더에 보관 · 서버에서 지움 (${esc(fmtDate(m.cert_removed_at))})` : '올린 증명서가 없습니다.'}</span>`}
       </section>
+      ${m.status === 'approved' ? `<form id="dm" class="card stack">
+        <b>개별 알림 보내기</b>
+        <span class="small muted">이 회원의 '받은 알림함'에 남고, 앱 알림을 켰으면 알림도 갑니다. ${MSG_VARS.map((v) => `#{${v}}`).join(' ')} 를 쓰면 자동으로 바뀝니다.</span>
+        <label class="field">제목<input class="input" name="title" required maxlength="60" placeholder="예) 연수 자료 안내"></label>
+        <label class="field">내용<textarea class="input" name="body" required style="min-height:110px"></textarea></label>
+        ${ktpls.length ? `<label class="check"><input type="checkbox" name="kk">카카오 알림톡도 보내기 (약 13원)</label>
+        <div id="kkbox" class="stack" hidden><label class="field">문구 틀<select class="input" name="tpl">${ktpls.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label><div id="kkvars" class="stack"></div></div>` : ''}
+        <button class="btn btn-primary btn-sm">보내기</button>
+        ${sentMsgs.length ? `<details><summary class="small" style="cursor:pointer">최근 보낸 알림 ${sentMsgs.length}건</summary><ul class="list">${sentMsgs.map((x) => `<li style="padding:8px 0" class="small"><b>${esc(x.title)}</b> · ${esc(KIND_NAME[x.kind] || '')} · ${esc(fmtDateTime(x.created_at))} · ${x.read_at ? '읽음' : '<span style="color:var(--warn)">안 읽음</span>'}</li>`).join('')}</ul></details>` : ''}
+      </form>` : ''}
       <form id="phone" class="card stack">
         <b>휴대폰 번호(로그인 아이디) 변경</b>
         <label class="field"><span class="small muted">현재 ${esc(fmtPhone(m.phone))}</span><input class="input" name="phone" type="tel" inputmode="numeric" placeholder="새 휴대폰 번호" required></label>
@@ -763,8 +778,27 @@
     const rs = document.getElementById('restore');
     if (rs) rs.onclick = async () => {
       if (!confirm(`${m.name} 원장님을 다시 승인할까요? 등급은 위에 저장된 등급으로 복귀합니다.`)) return;
-      try { await api.updateMember(m.id, { status: 'approved' }); toast('승인했습니다.'); render(); } catch (err) { errMsg(err); }
+      try { const wasPending = m.status === 'pending'; await api.updateMember(m.id, { status: 'approved' }); if (wasPending) await sendWelcome(m); else toast('승인했습니다.'); render(); } catch (err) { errMsg(err); }
     };
+    const dm = document.getElementById('dm');
+    if (dm) {
+      const kk = dm.kk, box = document.getElementById('kkbox'), vars = document.getElementById('kkvars');
+      const drawVars = () => {
+        const t = ktpls.find((x) => x.id === dm.tpl.value);
+        const names = t ? [...new Set([...t.content.matchAll(/#\{([^}]+)\}/g)].map((x) => x[1]))].filter((n) => !['이름', '교습소명'].includes(n)) : [];
+        vars.innerHTML = names.map((n) => `<label class="field">${esc(n)}<input class="input" data-kv="${esc(n)}" required maxlength="100"></label>`).join('');
+      };
+      if (kk) { kk.onchange = () => { box.hidden = !kk.checked; vars.querySelectorAll('input').forEach((i) => { i.disabled = !kk.checked; }); if (kk.checked) drawVars(); }; dm.tpl.onchange = drawVars; }
+      dm.onsubmit = async (e) => {
+        e.preventDefault();
+        const b = dm.querySelector('button'); b.disabled = true;
+        const kakaoVars = {}; vars && vars.querySelectorAll('[data-kv]').forEach((i) => { kakaoVars[i.dataset.kv] = i.value.trim(); });
+        try {
+          const r = await sendToMember(m, { title: fillVars(dm.title.value.trim(), m), body: fillVars(dm.body.value, m), kind: 'personal', kakaoTpl: kk && kk.checked ? dm.tpl.value : '', kakaoVars });
+          toast(`보냈습니다: ${r}`); render();
+        } catch (err) { errMsg(err); b.disabled = false; }
+      };
+    }
     const ci = document.getElementById('cert-img');
     if (ci) api.certUrl(m).then((u) => { ci.src = u; }).catch(() => { ci.alt = '증명서를 불러오지 못했습니다'; });
     const cdl = document.getElementById('cert-dl');
@@ -924,6 +958,79 @@
   };
 
   const pushKey = () => C.VAPID_PUBLIC_KEY || S.vapid || '';
+
+  // ---------- 가입 승인 메시지 ----------
+  const WELCOME_DEFAULT = {
+    title: '가입을 환영합니다',
+    body: '#{이름} 원장님, 대구교습소연합회 앱 회원 가입이 승인되었습니다.\n\n공지사항과 자료실, 일정·연수 신청을 이용해 보세요.\n내 정보에서 앱 알림을 켜 두시면 연합회 소식을 바로 받을 수 있습니다.',
+    push: true, kakao: false, kakaoTpl: ''
+  };
+  const MSG_VARS = ['이름', '교습소명', '등급', '직함'];
+  const fillVars = (text, m) => String(text || '').replace(/#\{(이름|교습소명|등급|직함)\}/g, (_, n) => n === '이름' ? (m.name || '') : n === '교습소명' ? (m.academy || '') : n === '등급' ? tierName(m.tier) : (m.title || ''));
+  async function welcomeSettings() { return { ...WELCOME_DEFAULT, ...((await api.getSetting('welcome').catch(() => null)) || {}) }; }
+  // 개별 메시지: 받은 알림함 + 앱 알림 (+ 알림톡). 결과를 한 줄로 돌려줌
+  async function sendToMember(m, { title, body, kind = 'personal', kakaoTpl = '', kakaoVars = {} }) {
+    const out = [];
+    try { const r = await api.sendPush({ memberIds: [m.id], title, body, kind, url: '#inbox' }); out.push(r.sent ? '앱 알림 전송' : '알림함에 저장'); }
+    catch (e) { await api.addMessage({ member_id: m.id, kind, title, body }); out.push('알림함에 저장'); }
+    if (kakaoTpl) {
+      try { const r = await api.kakao({ templateId: kakaoTpl, memberIds: [m.id], variables: kakaoVars }); out.push(r.sent ? '알림톡 전송' : '알림톡 실패'); }
+      catch (e) { out.push('알림톡 실패: ' + (e.message || '')); }
+    }
+    return out.join(' · ');
+  }
+  async function sendWelcome(m) {
+    if (!m) return;
+    const w = await welcomeSettings();
+    const fresh = { ...m, status: 'approved' };
+    const r = await sendToMember(fresh, { title: fillVars(w.title, fresh), body: fillVars(w.body, fresh), kind: 'welcome', kakaoTpl: w.kakao ? w.kakaoTpl : '' });
+    toast(`가입 승인 메시지: ${r}`);
+  }
+
+  VIEWS['admin/welcome'] = async () => {
+    const [w, tpls] = await Promise.all([welcomeSettings(), api.listKakaoTemplates().catch(() => [])]);
+    const sample = { name: '홍길동', academy: '해오름수학교습소', tier: 1, title: '' };
+    root.innerHTML = page(`
+      ${topbar('가입 승인 메시지', 'admin/members')}
+      <p class="small muted" style="margin:0">운영진이 가입을 승인하면 이 메시지가 자동으로 회원에게 갑니다. 회원의 '받은 알림함'에 남고, 앱 알림을 켠 회원에게는 알림도 갑니다.</p>
+      <form id="f" class="stack">
+        <label class="field">제목<input class="input" name="title" value="${esc(w.title)}" maxlength="60" required></label>
+        <label class="field">내용<textarea class="input" name="body" style="min-height:180px" required>${esc(w.body)}</textarea></label>
+        <span class="small muted">넣을 수 있는 칸: ${MSG_VARS.map((v) => `<code>#{${v}}</code>`).join(' ')} — 회원마다 자동으로 바뀝니다.</span>
+        <div class="field">미리보기<div class="card" style="white-space:pre-wrap" id="prev"></div></div>
+        <label class="check"><input type="checkbox" name="push" ${w.push ? 'checked' : ''}>앱 알림도 보내기 (무료)</label>
+        <label class="check"><input type="checkbox" name="kakao" ${w.kakao ? 'checked' : ''} ${tpls.length ? '' : 'disabled'}>카카오 알림톡도 보내기 (건당 약 13원)</label>
+        ${tpls.length ? `<label class="field">알림톡 문구 틀<select class="input" name="tpl">${tpls.map((t) => `<option value="${t.id}" ${t.id === w.kakaoTpl ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+        <span class="small muted">알림톡은 카카오 심사를 통과한 문구 그대로 갑니다. #{이름}, #{교습소명} 외의 칸이 있는 문구 틀은 자동 발송에 쓸 수 없습니다.</span>` : '<span class="small muted">알림톡은 단체 알림 → 카카오 알림톡에서 문구 틀을 먼저 등록하면 쓸 수 있습니다.</span>'}
+        <button class="btn btn-primary btn-block">저장</button>
+      </form>`, 'me');
+    const f = document.getElementById('f'), prev = document.getElementById('prev');
+    const show = () => { prev.innerHTML = `<b>${esc(fillVars(f.title.value, sample))}</b>\n${esc(fillVars(f.body.value, sample))}`; };
+    f.title.oninput = show; f.body.oninput = show; show();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const tpl = f.tpl ? f.tpl.value : '';
+      if (f.kakao.checked && tpl) {
+        const t = tpls.find((x) => x.id === tpl);
+        const extra = [...new Set([...t.content.matchAll(/#\{([^}]+)\}/g)].map((x) => x[1]))].filter((n) => !['이름', '교습소명'].includes(n));
+        if (extra.length) return toast(`이 문구 틀에는 직접 채워야 하는 칸(${extra.join(', ')})이 있어 자동 발송에 쓸 수 없습니다.`);
+      }
+      try { await api.saveSetting('welcome', { title: f.title.value.trim(), body: f.body.value.replace(/\r\n/g, '\n'), push: f.push.checked, kakao: f.kakao.checked && !!tpl, kakaoTpl: tpl }); toast('저장했습니다.'); go('admin/members'); }
+      catch (err) { errMsg(err); }
+    };
+  };
+
+  // ---------- 회원: 받은 알림함 ----------
+  const KIND_NAME = { welcome: '가입 승인', personal: '개별 알림', broadcast: '단체 알림' };
+  VIEWS.inbox = async () => {
+    const msgs = await api.myMessages().catch(() => []);
+    root.innerHTML = page(`
+      ${topbar('받은 알림', 'me')}
+      <ul class="list">${msgs.map((m) => `<li style="padding:14px 0"><div class="row"><b class="grow">${m.read_at ? '' : '<span class="dot-new"></span>'}${esc(m.title)}</b><span class="small muted">${esc(KIND_NAME[m.kind] || '')}</span></div>
+        <div style="white-space:pre-wrap;margin-top:6px;line-height:1.6">${esc(m.body || '')}</div><div class="small muted" style="margin-top:6px">${esc(fmtDateTime(m.created_at))}</div></li>`).join('') || '<li class="empty">받은 알림이 없습니다.</li>'}</ul>`, 'me');
+    const unread = msgs.filter((m) => !m.read_at).map((m) => m.id);
+    if (unread.length) api.markRead(unread).catch(() => {});
+  };
 
   // ---------- 운영진: 단체 알림 ----------
   const notifyState = { levels: new Set(C.TIERS.map((_, i) => i)), tab: 'push', unpaid: false, tpl: '', vars: {} };
