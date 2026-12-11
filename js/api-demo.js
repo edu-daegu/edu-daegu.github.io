@@ -116,6 +116,7 @@
       const p = { id: uid(), board, title, body, pinned: !!(pinned && isAdmin()), author_id: m.id, author_name: m.name, author_tier: m.tier, author_title: m.title || null, created_at: new Date().toISOString() };
       db.posts.push(p); save(); return wait(p);
     },
+    async updatePost(id, { title, body }) { const p = db.posts.find((x) => x.id === id); const m = me(); if (!p || !(isAdmin() || p.author_id === sid())) fail('권한이 없습니다.'); Object.assign(p, { title, body, edited_at: new Date().toISOString(), edited_by_name: m && m.name }); save(); return wait(p); },
     async setPinned(id, pinned) { if (!isAdmin()) fail('권한이 없습니다.'); const p = db.posts.find((x) => x.id === id); p.pinned = pinned; save(); return wait(true); },
     async deletePost(id) {
       const p = db.posts.find((x) => x.id === id);

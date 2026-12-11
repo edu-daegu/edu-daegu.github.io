@@ -239,7 +239,7 @@
           <a href="#dues" class="status-chip ${duesPaid ? 'paid' : 'unpaid'}">${year}년 회비${duesPaid ? '납부' : '미납'}</a>
         </div>
       </header>
-      ${execNotice ? `<a class="card exec-notice" href="#post/${execNotice.id}"><span class="small exec-tag">임원 공지</span><b>${esc(execNotice.title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(execNotice.body || '').slice(0, 120))}${String(execNotice.body || '').length > 120 ? '…' : ''}</span><span class="small muted">${esc(execNotice.author_name || '')}${execNotice.author_title ? ' ' + esc(execNotice.author_title) : ''} · ${esc(ago(execNotice.created_at))} · 자세히 보기 ›</span></a>` : ''}
+      ${execNotice ? `<a class="card exec-notice" href="#post/${execNotice.id}"><span class="small exec-tag">임원 공지</span><b>${esc(execNotice.title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(execNotice.body || '').slice(0, 120))}${String(execNotice.body || '').length > 120 ? '…' : ''}</span><span class="small muted">${esc(execNotice.author_name || '')}${execNotice.author_title ? ' ' + esc(execNotice.author_title) : ''} · ${esc(ago(execNotice.edited_at || execNotice.created_at))}${execNotice.edited_at ? ' 수정' : ''} · 자세히 보기 ›</span></a>${isAdmin() ? `<a class="btn btn-ghost btn-sm" href="#edit/${execNotice.id}" style="align-self:flex-end;margin-top:-8px">임원 공지 수정</a>` : ''}` : ''}
       ${unread.length ? `<a class="card msg-card" href="#inbox"><span class="small" style="color:var(--gold-ink);font-weight:700">새 알림 ${unread.length}건</span><b>${esc(unread[0].title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(unread[0].body || '').slice(0, 90))}${String(unread[0].body || '').length > 90 ? '…' : ''}</span><span class="small" style="color:var(--accent);font-weight:600">알림함에서 보기 ›</span></a>` : ''}
       ${installHint()}
       ${ev || ''}
@@ -271,7 +271,7 @@
     for (const x of list) if (x.pinned && x.id !== id) await api.setPinned(x.id, false);
     await api.setPinned(id, true);
   }
-  const postItem = (p) => `<li><a class="list-link" href="#post/${p.id}"><span class="title">${p.pinned ? '<span class="pin">필독</span>' : ''}${esc(p.title)}</span><span class="small muted">${esc(p.author_name)}${p.author_title ? ' ' + esc(p.author_title) : ''} · ${esc(ago(p.created_at))}${p.comment_count ? ` · 댓글 ${p.comment_count}` : ''}</span></a></li>`;
+  const postItem = (p) => `<li><a class="list-link" href="#post/${p.id}"><span class="title">${p.pinned ? `<span class="pin">${p.board === 'exec' ? '임원 공지' : '필독'}</span>` : ''}${esc(p.title)}</span><span class="small muted">${esc(p.author_name)}${p.author_title ? ' ' + esc(p.author_title) : ''} · ${esc(ago(p.created_at))}${p.comment_count ? ` · 댓글 ${p.comment_count}` : ''}</span></a></li>`;
 
   // ---------- 연합회 채널 (다음카페·인스타그램) ----------
   function channels() {
@@ -401,12 +401,13 @@
     root.innerHTML = page(`
       ${topbar(boardOf(p.board).name, 'board/' + p.board)}
       <article class="stack" style="gap:10px">
-        <h2 style="margin:0;font-size:20px;line-height:1.4">${p.pinned ? '<span class="pin">필독</span>' : ''}${esc(p.title)}</h2>
+        <h2 style="margin:0;font-size:20px;line-height:1.4">${p.pinned ? `<span class="pin">${p.board === 'exec' ? '임원 공지' : '필독'}</span>` : ''}${esc(p.title)}</h2>
         <div class="row small muted">${esc(p.author_name)} ${titleTag(p.author_title)} ${badge(p.author_tier)} · ${esc(fmtDate(p.created_at))}</div>
+        ${p.edited_at ? `<div class="small muted">수정됨 · ${esc(fmtDateTime(p.edited_at))}${p.edited_by_name ? ' · ' + esc(p.edited_by_name) : ''}</div>` : ''}
         <div class="post-body" style="border-top:1px solid var(--line);padding-top:14px">${esc(p.body)}</div>
         <div class="row" style="flex-wrap:wrap">
           ${isAdmin() && p.board === 'notice' ? `<button class="btn btn-ghost btn-sm" id="pin">${p.pinned ? '필독 해제' : '필독 지정'}</button>` : ''}${isAdmin() && p.board === 'exec' ? `<button class="btn btn-ghost btn-sm" id="pin">${p.pinned ? '임원 공지 해제' : '임원 공지로 홈 상단에 표시'}</button>` : ''}
-          ${mine || isAdmin() ? '<button class="btn btn-ghost btn-sm" id="del">삭제</button>' : ''}
+          ${mine || isAdmin() ? `<a class="btn btn-ghost btn-sm" href="#edit/${p.id}">수정</a><button class="btn btn-ghost btn-sm" id="del">삭제</button>` : ''}
         </div>
       </article>
       <section>
@@ -424,6 +425,26 @@
     const pin = document.getElementById('pin');
     if (pin) pin.onclick = async () => { try { if (p.board === 'exec' && !p.pinned) await pinExecOnly(id); else await api.setPinned(id, !p.pinned); toast(p.board === 'exec' ? (p.pinned ? '임원 공지에서 내렸습니다.' : '임원진 홈 상단에 표시합니다.') : '바꿨습니다.'); render(); } catch (e) { errMsg(e); } };
     root.querySelectorAll('[data-delc]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); if (confirm('댓글을 삭제할까요?')) { try { await api.deleteComment(a.dataset.delc); render(); } catch (err) { errMsg(err); } } });
+  };
+
+  VIEWS.edit = async (id) => {
+    const p = await api.getPost(id);
+    if (!p || !(isAdmin() || p.author_id === S.me.id)) return go(p ? 'post/' + id : 'board/notice');
+    root.innerHTML = page(`
+      ${topbar(boardOf(p.board).name + ' 글 수정', 'post/' + id)}
+      ${p.board === 'exec' && p.pinned ? '<div class="note">임원진 홈 상단에 표시 중인 임원 공지입니다. 고치면 바로 반영됩니다.</div>' : ''}
+      <form id="f" class="stack">
+        <label class="field">제목<input class="input" name="title" required maxlength="100" value="${esc(p.title)}"></label>
+        <label class="field">내용<textarea class="input" name="body" required style="min-height:240px">${esc(p.body)}</textarea></label>
+        <span class="small muted">처음 쓴 사람(${esc(p.author_name || '')})은 그대로 두고, 고친 사람과 시간이 함께 표시됩니다.</span>
+        <button class="btn btn-primary btn-block" type="submit">수정 저장</button>
+      </form>`, 'board');
+    const f = document.getElementById('f');
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const btn = f.querySelector('button'); btn.disabled = true;
+      try { await api.updatePost(id, { title: f.title.value.trim(), body: f.body.value }); toast('수정했습니다.'); go('post/' + id); }
+      catch (err) { errMsg(err); btn.disabled = false; }
+    };
   };
 
   VIEWS.write = async (boardId) => {

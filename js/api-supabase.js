@@ -117,6 +117,7 @@
     async createPost({ board, title, body, pinned }) {
       return must(await sb.from('posts').insert({ board, title, body, pinned: !!pinned, author_id: uidNow() }).select().single());
     },
+    async updatePost(id, { title, body }) { return must(await sb.from('posts').update({ title, body }).eq('id', id).select().single()); },
     async setPinned(id, pinned) { must(await sb.from('posts').update({ pinned }).eq('id', id)); return true; },
     async deletePost(id) { must(await sb.from('posts').delete().eq('id', id)); return true; },
     async listComments(postId) { return must(await sb.from('comments').select('*').eq('post_id', postId).order('created_at')); },
