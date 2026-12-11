@@ -209,7 +209,8 @@
   // ---------- 홈 ----------
   VIEWS.home = async () => {
     await refreshMe(); if (!S.me || S.me.status !== 'approved') return go(S.me ? 'pending' : 'login');
-    const [events, rsvps, notices, pending, pays, msgs] = await Promise.all([api.listEvents(), api.myRsvps(), api.listPosts('notice'), isAdmin() ? api.countPending() : 0, api.myPayments(), api.myMessages().catch(() => [])]);
+    const [events, rsvps, notices, pending, pays, msgs, execPosts] = await Promise.all([api.listEvents(), api.myRsvps(), api.listPosts('notice'), isAdmin() ? api.countPending() : 0, api.myPayments(), api.myMessages().catch(() => []), S.level >= C.EXEC_LEVEL ? api.listPosts('exec').catch(() => []) : []]);
+    const execNotice = execPosts.find((p) => p.pinned);
     const unread = msgs.filter((m) => !m.read_at);
     const counts = isAdmin() ? await Promise.all(events.map((e) => (e.rsvp_open !== false ? api.rsvpCount(e.id) : null))) : [];
     const year = new Date().getFullYear();
@@ -238,6 +239,7 @@
           <a href="#dues" class="status-chip ${duesPaid ? 'paid' : 'unpaid'}">${year}년 회비${duesPaid ? '납부' : '미납'}</a>
         </div>
       </header>
+      ${execNotice ? `<a class="card exec-notice" href="#post/${execNotice.id}"><span class="small exec-tag">임원 공지</span><b>${esc(execNotice.title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(execNotice.body || '').slice(0, 120))}${String(execNotice.body || '').length > 120 ? '…' : ''}</span><span class="small muted">${esc(execNotice.author_name || '')}${execNotice.author_title ? ' ' + esc(execNotice.author_title) : ''} · ${esc(ago(execNotice.created_at))} · 자세히 보기 ›</span></a>` : ''}
       ${unread.length ? `<a class="card msg-card" href="#inbox"><span class="small" style="color:var(--gold-ink);font-weight:700">새 알림 ${unread.length}건</span><b>${esc(unread[0].title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(unread[0].body || '').slice(0, 90))}${String(unread[0].body || '').length > 90 ? '…' : ''}</span><span class="small" style="color:var(--accent);font-weight:600">알림함에서 보기 ›</span></a>` : ''}
       ${installHint()}
       ${ev || ''}
@@ -263,6 +265,12 @@
     root.querySelectorAll('[data-xlsev]').forEach((b) => b.onclick = async () => { b.disabled = true; try { await downloadRsvps(events.find((x) => x.id === b.dataset.xlsev)); } catch (e) { errMsg(e); } b.disabled = false; });
     bindInstall();
   };
+  // 임원 공지는 한 번에 1개만: 새로 지정하면 기존 것은 내림
+  async function pinExecOnly(id) {
+    const list = await api.listPosts('exec');
+    for (const x of list) if (x.pinned && x.id !== id) await api.setPinned(x.id, false);
+    await api.setPinned(id, true);
+  }
   const postItem = (p) => `<li><a class="list-link" href="#post/${p.id}"><span class="title">${p.pinned ? '<span class="pin">필독</span>' : ''}${esc(p.title)}</span><span class="small muted">${esc(p.author_name)}${p.author_title ? ' ' + esc(p.author_title) : ''} · ${esc(ago(p.created_at))}${p.comment_count ? ` · 댓글 ${p.comment_count}` : ''}</span></a></li>`;
 
   // ---------- 연합회 채널 (다음카페·인스타그램) ----------
@@ -397,7 +405,7 @@
         <div class="row small muted">${esc(p.author_name)} ${titleTag(p.author_title)} ${badge(p.author_tier)} · ${esc(fmtDate(p.created_at))}</div>
         <div class="post-body" style="border-top:1px solid var(--line);padding-top:14px">${esc(p.body)}</div>
         <div class="row" style="flex-wrap:wrap">
-          ${isAdmin() && p.board === 'notice' ? `<button class="btn btn-ghost btn-sm" id="pin">${p.pinned ? '필독 해제' : '필독 지정'}</button>` : ''}
+          ${isAdmin() && p.board === 'notice' ? `<button class="btn btn-ghost btn-sm" id="pin">${p.pinned ? '필독 해제' : '필독 지정'}</button>` : ''}${isAdmin() && p.board === 'exec' ? `<button class="btn btn-ghost btn-sm" id="pin">${p.pinned ? '임원 공지 해제' : '임원 공지로 홈 상단에 표시'}</button>` : ''}
           ${mine || isAdmin() ? '<button class="btn btn-ghost btn-sm" id="del">삭제</button>' : ''}
         </div>
       </article>
@@ -414,7 +422,7 @@
     const del = document.getElementById('del');
     if (del) del.onclick = async () => { if (confirm('이 글을 삭제할까요?')) { try { await api.deletePost(id); toast('삭제했습니다.'); go('board/' + p.board); } catch (e) { errMsg(e); } } };
     const pin = document.getElementById('pin');
-    if (pin) pin.onclick = async () => { try { await api.setPinned(id, !p.pinned); render(); } catch (e) { errMsg(e); } };
+    if (pin) pin.onclick = async () => { try { if (p.board === 'exec' && !p.pinned) await pinExecOnly(id); else await api.setPinned(id, !p.pinned); toast(p.board === 'exec' ? (p.pinned ? '임원 공지에서 내렸습니다.' : '임원진 홈 상단에 표시합니다.') : '바꿨습니다.'); render(); } catch (e) { errMsg(e); } };
     root.querySelectorAll('[data-delc]').forEach((a) => a.onclick = async (e) => { e.preventDefault(); if (confirm('댓글을 삭제할까요?')) { try { await api.deleteComment(a.dataset.delc); render(); } catch (err) { errMsg(err); } } });
   };
 
@@ -428,7 +436,7 @@
       <form id="f" class="stack">
         <label class="field">제목<input class="input" name="title" required maxlength="100"></label>
         <label class="field">내용<textarea class="input" name="body" required style="min-height:240px"></textarea></label>
-        ${isAdmin() && b.id === 'notice' ? '<label class="check"><input type="checkbox" name="pinned">필독으로 맨 위에 고정</label>' : ''}
+        ${isAdmin() && b.id === 'notice' ? '<label class="check"><input type="checkbox" name="pinned">필독으로 맨 위에 고정</label>' : ''}${isAdmin() && b.id === 'exec' ? '<label class="check"><input type="checkbox" name="pinned">임원 공지로 임원진 홈 상단에 표시 (기존 임원 공지는 내려감)</label>' : ''}
         ${canPush ? '<label class="check"><input type="checkbox" name="push" checked>모든 회원에게 앱 알림 보내기</label>' : ''}
         <button class="btn btn-primary btn-block" type="submit">등록</button>
       </form>`, 'board');
@@ -436,7 +444,9 @@
     f.onsubmit = async (e) => {
       e.preventDefault(); const btn = f.querySelector('button'); btn.disabled = true;
       try {
-        const p = await api.createPost({ board: b.id, title: f.title.value.trim(), body: f.body.value, pinned: f.pinned && f.pinned.checked });
+        const execPin = b.id === 'exec' && f.pinned && f.pinned.checked;
+        const p = await api.createPost({ board: b.id, title: f.title.value.trim(), body: f.body.value, pinned: execPin ? false : (f.pinned && f.pinned.checked) });
+        if (execPin) await pinExecOnly(p.id);
         if (f.push && f.push.checked) {
           try { const r = await api.sendPush({ levels: C.TIERS.map((_, i) => i), title: '[공지] ' + p.title, body: p.body.slice(0, 80), url: '#post/' + p.id }); toast(r && r.demo ? '등록했습니다. (체험 모드라 실제 알림은 가지 않습니다)' : `등록하고 ${r.sent}명에게 알림을 보냈습니다.`); }
           catch (err) { toast('글은 등록했지만 알림은 실패했습니다.'); }
