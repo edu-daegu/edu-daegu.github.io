@@ -211,6 +211,8 @@
     await refreshMe(); if (!S.me || S.me.status !== 'approved') return go(S.me ? 'pending' : 'login');
     const [events, rsvps, notices, pending, pays, msgs, execPosts] = await Promise.all([api.listEvents(), api.myRsvps(), api.listPosts('notice'), isAdmin() ? api.countPending() : 0, api.myPayments(), api.myMessages().catch(() => []), S.level >= C.EXEC_LEVEL ? api.listPosts('exec').catch(() => []) : []]);
     const execNotice = execPosts.find((p) => p.pinned);
+    // 홈 공지는 최대 2개: 임원 공지 1개(임원진만) + 일반 공지 1개(필독 지정 글, 없으면 가장 최근 글)
+    const mainNotice = notices.find((p) => p.pinned) || notices[0];
     const unread = msgs.filter((m) => !m.read_at);
     const counts = isAdmin() ? await Promise.all(events.map((e) => (e.rsvp_open !== false ? api.rsvpCount(e.id) : null))) : [];
     const year = new Date().getFullYear();
@@ -240,6 +242,7 @@
         </div>
       </header>
       ${execNotice ? `<a class="card exec-notice" href="#post/${execNotice.id}"><span class="small exec-tag">임원 공지</span><b>${esc(execNotice.title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(execNotice.body || '').slice(0, 120))}${String(execNotice.body || '').length > 120 ? '…' : ''}</span><span class="small muted">${esc(execNotice.author_name || '')}${execNotice.author_title ? ' ' + esc(execNotice.author_title) : ''} · ${esc(ago(execNotice.edited_at || execNotice.created_at))}${execNotice.edited_at ? ' 수정' : ''} · 자세히 보기 ›</span></a>${isAdmin() ? `<a class="btn btn-ghost btn-sm" href="#edit/${execNotice.id}" style="align-self:flex-end;margin-top:-8px">임원 공지 수정</a>` : ''}` : ''}
+      ${mainNotice ? `<a class="card home-notice" href="#post/${mainNotice.id}"><span class="row between"><span class="small notice-tag">공지</span><span class="small muted" style="text-decoration:underline" data-allnotice>전체 공지</span></span><b>${esc(mainNotice.title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(mainNotice.body || '').slice(0, 100))}${String(mainNotice.body || '').length > 100 ? '…' : ''}</span><span class="small muted">${esc(ago(mainNotice.edited_at || mainNotice.created_at))} · 자세히 보기 ›</span></a>` : ''}
       ${unread.length ? `<a class="card msg-card" href="#inbox"><span class="small" style="color:var(--gold-ink);font-weight:700">새 알림 ${unread.length}건</span><b>${esc(unread[0].title)}</b><span class="small muted" style="white-space:pre-wrap">${esc(String(unread[0].body || '').slice(0, 90))}${String(unread[0].body || '').length > 90 ? '…' : ''}</span><span class="small" style="color:var(--accent);font-weight:600">알림함에서 보기 ›</span></a>` : ''}
       ${installHint()}
       ${ev || ''}
@@ -254,11 +257,9 @@
           <button class="btn btn-soft btn-sm" id="backup" style="grid-column:1/-1">${ICON.excel} 전체 백업 (엑셀 내려받기)</button>
         </div>
         <span class="small muted" id="backup-last">${lastBackupText()}</span></section>` : ''}
-      <section>
-        <div class="row between"><h2 style="margin:0;font-size:17px">최근 공지</h2><a href="#board/notice" class="small muted" style="text-decoration:none">전체 보기</a></div>
-        <ul class="list">${notices.slice(0, 4).map(postItem).join('') || '<li class="empty">공지가 없습니다.</li>'}</ul>
-      </section>`, 'home');
+      `, 'home');
     const bk = document.getElementById('backup'); if (bk) bk.onclick = () => runBackup(bk);
+    const an = root.querySelector('[data-allnotice]'); if (an) an.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go('board/notice'); };
     root.querySelectorAll('[data-rsvp]').forEach((b) => b.onclick = async () => {
       b.disabled = true; try { await api.toggleRsvp(b.dataset.rsvp, b.dataset.on !== '1'); toast(b.dataset.on === '1' ? '참가 신청을 취소했습니다.' : '참가 신청했습니다.'); render(); } catch (e) { errMsg(e); b.disabled = false; }
     });

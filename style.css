@@ -266,3 +266,7 @@ dl.info dd { margin: 0; font-weight: 600; text-align: right; }
 /* 임원 공지 (임원진 홈 상단) */
 .exec-notice { display: flex; flex-direction: column; gap: 5px; text-decoration: none; color: var(--ink); border: 1.5px solid var(--accent); box-shadow: inset 4px 0 0 var(--gold); }
 .exec-tag { align-self: flex-start; background: var(--accent); color: #F3EAD6; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+
+/* 일반 공지 (홈 상단, 1개) */
+.home-notice { display: flex; flex-direction: column; gap: 5px; text-decoration: none; color: var(--ink); border: 1px solid var(--gold); }
+.notice-tag { background: var(--gold); color: #fff; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
